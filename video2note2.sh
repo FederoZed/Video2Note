@@ -2,7 +2,7 @@
 # 说明：shebang 必须放在文件第一行，否则系统无法正确识别用 bash 执行该脚本。
 # Required parameters:
 # @raycast.schemaVersion 1
-# @raycast.title Video2Obsidian (Whisper → Obsidian)
+# @raycast.title Video2Obsidian (OpenAI Transcribe → Obsidian)
 # @raycast.mode fullOutput
 #
 # Optional parameters:
@@ -11,7 +11,7 @@
 # 脚本目标：
 # 1) 从剪贴板识别输入源（网络链接或本地视频路径）
 # 2) 下载音频并压缩到更适合转写的格式
-# 3) 自动切分长音频，逐段调用 OpenAI Whisper 生成逐字稿
+# 3) 自动切分长音频，逐段调用 OpenAI 音频转写接口生成逐字稿
 # 4) 调用 Chat Completions 生成结构化总结
 # 5) 通过 Obsidian Local REST API 写入笔记
 
@@ -216,9 +216,9 @@ RUN_DIR="$WORKDIR/${RUN_TS}_${RUN_TITLE_SAFE}"
 RAW_AUDIO_FILE="${RUN_TS}.mp3"
 # 设置压缩后音频文件名。
 COMPRESSED_AUDIO="${RUN_TS}.compressed.mp3"
-# 设置 Whisper 总输出文件名变量，保留给调试或兼容旧逻辑使用。
+# 设置旧版单文件转写输出文件名；当前分段转写流程不直接使用，先保留便于和旧脚本对照。
 WHISPER_OUT_FILE="${RUN_TS}.whisper.out.txt"
-# 设置 Whisper curl 错误日志文件名变量，保留给调试或兼容旧逻辑使用。
+# 设置旧版单文件转写 curl 错误日志文件名；当前分段转写流程不直接使用，先保留便于和旧脚本对照。
 WHISPER_CURL_ERR_FILE="${RUN_TS}.whisper.curl.err.txt"
 # 设置 ChatGPT 总结响应 JSON 文件名。
 CHAT_OUT_FILE="${RUN_TS}.chat.out.json"
@@ -229,7 +229,7 @@ OBSIDIAN_OUT_FILE="${RUN_TS}.obsidian.out.txt"
 # 设置转写接口上传文件大小上限，略低于 25 MB，给 multipart 请求留余量。
 MAX_TRANSCRIBE_BYTES=24900000
 
-# 单段最长控制在 1200 秒，低于 1400 秒限制，留出安全余量。
+# 单段最长控制在 1200 秒，为转写接口的单段处理能力留出安全余量。
 # 设置每个音频分段的最大时长，避免超过模型单段音频处理限制。
 MAX_SEGMENT_SECONDS=1200
 
@@ -434,21 +434,21 @@ SEG_INDEX=0
 # 记录总分段数，用于显示进度。
 TOTAL_SEGMENTS="${#SEGMENT_FILES[@]}"
 
-# 遍历所有音频分段，逐个调用 Whisper 转写接口。
+# 遍历所有音频分段，逐个调用 OpenAI 音频转写接口。
 for SEG in "${SEGMENT_FILES[@]}"; do
   # 当前分段序号加 1。
   SEG_INDEX=$((SEG_INDEX + 1))
   # 提取当前分段文件名，不包含目录路径。
   SEG_BASENAME="$(basename "$SEG")"
-  # 设置当前分段 Whisper 响应 JSON 文件路径。
+  # 设置当前分段音频转写响应 JSON 文件路径。
   SEG_OUT_FILE="$RUN_DIR/${SEG_BASENAME}.whisper.json"
-  # 设置当前分段 Whisper curl 错误日志文件路径。
+  # 设置当前分段音频转写 curl 错误日志文件路径。
   SEG_ERR_FILE="$RUN_DIR/${SEG_BASENAME}.whisper.err.txt"
 
   # 输出当前转写进度。
   echo "[$SEG_INDEX/$TOTAL_SEGMENTS] 正在转写：$SEG_BASENAME"
 
-  # 初始化 Whisper curl 退出码为 0，后续只有 curl 失败时才会改写。
+  # 初始化音频转写 curl 退出码为 0，后续只有 curl 失败时才会改写。
   WHISPER_CURL_EXIT_CODE=0
   # 调用 OpenAI 音频转写接口，把 HTTP 状态码保存到变量，响应体写入 SEG_OUT_FILE，curl 错误写入 SEG_ERR_FILE。
   WHISPER_HTTP_CODE="$(curl -sS --http1.1 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 2 --retry-all-errors -w "%{http_code}" -o "$SEG_OUT_FILE" -X POST "https://api.openai.com/v1/audio/transcriptions" -H "Authorization: Bearer $OPENAI_API_KEY" -F "file=@${SEG};type=audio/mpeg" -F "model=gpt-4o-transcribe" -F "chunking_strategy=auto" -F "response_format=json" 2> "$SEG_ERR_FILE")" || WHISPER_CURL_EXIT_CODE=$?
@@ -472,17 +472,17 @@ for SEG in "${SEGMENT_FILES[@]}"; do
   # 结束 curl 退出码判断。
   fi
 
-  # Whisper 调用成功后删除空的或已不需要的 curl 错误日志文件。
+  # 音频转写调用成功后删除空的或已不需要的 curl 错误日志文件。
   rm -f "$SEG_ERR_FILE"
 
-  # 判断 Whisper API 返回的 HTTP 状态码是否为成功状态 200。
+  # 判断音频转写 API 返回的 HTTP 状态码是否为成功状态 200。
   if [ "$WHISPER_HTTP_CODE" != "200" ]; then
     # 尝试从错误响应 JSON 中读取 error.code。
     SEG_ERROR_CODE="$(jq -r '.error.code // empty' "$SEG_OUT_FILE" 2>/dev/null || true)"
     # 尝试从错误响应 JSON 中读取 error.message。
     SEG_ERROR_MSG="$(jq -r '.error.message // empty' "$SEG_OUT_FILE" 2>/dev/null || true)"
 
-    # 输出 Whisper HTTP 层调用失败提示。
+    # 输出音频转写 HTTP 层调用失败提示。
     echo "❌ Whisper 调用失败（HTTP $WHISPER_HTTP_CODE）：$SEG_BASENAME"
     # 特别识别账号停用错误，给出更明确的处理方向。
     if [ "$WHISPER_HTTP_CODE" = "401" ] && [ "$SEG_ERROR_CODE" = "account_deactivated" ]; then
@@ -508,7 +508,7 @@ for SEG in "${SEGMENT_FILES[@]}"; do
   # 结束 Whisper HTTP 状态码判断。
   fi
 
-  # 校验 Whisper 响应文件是否为合法 JSON。
+  # 校验音频转写响应文件是否为合法 JSON。
   if ! jq -e . "$SEG_OUT_FILE" >/dev/null 2>&1; then
     # 输出 Whisper 返回格式错误提示。
     echo "❌ Whisper 返回内容不是合法 JSON：$SEG_BASENAME"
@@ -519,7 +519,7 @@ for SEG in "${SEGMENT_FILES[@]}"; do
   # 结束 Whisper JSON 合法性校验。
   fi
 
-  # 从 Whisper JSON 响应中提取 text 字段作为当前分段逐字稿。
+  # 从音频转写 JSON 响应中提取 text 字段作为当前分段逐字稿。
   TEXT_PART="$(jq -r '.text // empty' "$SEG_OUT_FILE")"
 
   # 判断当前分段转写文本是否为空。
@@ -542,7 +542,7 @@ for SEG in "${SEGMENT_FILES[@]}"; do
   # 结束逐字稿拼接分支。
   fi
 
-  # 删除当前分段 Whisper 响应文件，保留工作目录更清爽。
+  # 删除当前分段音频转写响应文件，保留工作目录更清爽。
   rm -f "$SEG_OUT_FILE"
 # 结束分段转写循环。
 done
