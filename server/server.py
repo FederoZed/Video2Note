@@ -1,5 +1,5 @@
-# 导入 FastAPI 应用类和用于返回 HTTP 错误的异常类
-from fastapi import FastAPI, HTTPException
+# 导入 FastAPI 应用类、依赖注入工具、请求头读取工具和用于返回 HTTP 错误的异常类
+from fastapi import FastAPI, Depends, Header, HTTPException
 # 导入 Pydantic 基类，用于定义请求体数据结构
 from pydantic import BaseModel
 # 导入 os 模块，用于读取和复制当前进程的环境变量
@@ -9,6 +9,22 @@ import subprocess
 
 # 创建 FastAPI 应用实例，后续路由都会注册到这个对象上
 app = FastAPI()
+
+# 从环境变量读取接口访问密钥，避免把密码明文写进代码仓库
+API_KEY = os.environ.get("UNI_PW")
+
+
+# 定义 API Key 校验函数，FastAPI 会通过依赖注入自动读取 x-api-key 请求头
+def check_key(x_api_key: str = Header(None)):
+    # 如果服务端没有配置 UNI_PW，说明部署环境缺少必要密码配置
+    if not API_KEY:
+        # 返回 500 服务端配置错误，提醒维护者先设置环境变量
+        raise HTTPException(status_code=500, detail="服务端未配置 UNI_PW")
+
+    # 如果请求头里的 x-api-key 和服务端配置不一致，则拒绝访问
+    if x_api_key != API_KEY:
+        # 返回 401 未授权错误，避免未授权请求触发后续脚本执行
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 # 定义转写接口的请求体模型
@@ -28,7 +44,7 @@ def health():
 # 注册 POST 转写接口，客户端通过该路径提交视频 URL
 @app.post("/transcribe")
 # 定义转写接口处理函数，并自动解析请求体为 TranscribeRequest
-def transcribe(req: TranscribeRequest):
+def transcribe(req: TranscribeRequest, _: None = Depends(check_key)):
     # 校验 URL 是否以 http 或 https 开头，避免传入明显无效的地址
     if not req.url.startswith("http"):
         # URL 不合法时返回 400 客户端错误
