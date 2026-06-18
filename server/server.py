@@ -36,7 +36,7 @@ def transcribe(req: TranscribeRequest):
 
     # 调用你现有的 shell 脚本（注意修改路径）
     # 指定实际执行的视频转笔记 shell 脚本路径
-    script_path = "/Users/federo/Video2Note/video2note_rest_params.sh"
+    script_path = "/Users/federo/Video2Note/video2note_remote_params.sh"
 
     # 捕获脚本调用过程中可能出现的异常，避免服务直接崩溃
     try:

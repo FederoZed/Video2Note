@@ -135,7 +135,7 @@ fi
 # 如果远程 URL 和本地文件都没识别到，则输出诊断信息并退出。
 if [ -z "$SOURCE_KIND" ]; then
   # 输出 Raycast/终端可读的错误标题。
-  echo "## ❌ 未识别到可用输入（网络链接或本地视频路径）"
+  echo "## ❌ 未识别到可用网络链接或本地视频路径"
   # 输出空行，让提示内容排版更清楚。
   echo
   # 提示下面会打印原始剪贴板内容，便于排查输入问题。
@@ -584,7 +584,7 @@ EOF
 )
 
 # 使用 jq 安全构造 Chat Completions 请求 JSON，避免手写字符串时被引号或换行破坏。
-CHAT_JSON=$(jq -n --arg prompt "$PROMPT" --arg text "$TEXT" '{ model: "gpt-5.4", messages: [ { "role": "system", "content": "你是一个专业的知识整理助手。" }, { "role": "user", "content": ($prompt + "\n\n" + $text) } ] }')
+CHAT_JSON=$(jq -n --arg prompt "$PROMPT" --arg text "$TEXT" '{ model: "gpt-5.5", messages: [ { "role": "system", "content": "你是一个专业的知识整理助手。" }, { "role": "user", "content": ($prompt + "\n\n" + $text) } ] }')
 
 # 初始化 ChatGPT curl 退出码为 0，后续只有 curl 失败时才会改写。
 CHAT_CURL_EXIT_CODE=0
